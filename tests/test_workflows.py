@@ -5,6 +5,7 @@ the whole workflow fail at startup. uv is installed by the local `.github/action
 must assert its exact pin before anything reaches PATH. Static checks only (no network).
 """
 
+import errno
 import os
 import re
 import shutil
@@ -81,7 +82,12 @@ def _junk_step(repo: Path, *paths: str) -> subprocess.CompletedProcess:
     _run(*git, "init", "-q", check=True, env=ENV)
     for rel in paths:
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-        (repo / rel).write_text("x\n")
+        try:
+            (repo / rel).write_text("x\n")
+        except OSError as error:  # APFS/HFS+ refuse names that are not valid UTF-8
+            if error.errno not in (errno.EILSEQ, errno.EINVAL):
+                raise
+            pytest.skip(f"this filesystem cannot store the name {rel!r}")
     _run(*git, "add", "-A", check=True, env=ENV)
     _run(*git, "commit", "-qm", "t", check=True, env=ENV)
     script = "set -e\n" + _junk_step_script()
@@ -118,15 +124,21 @@ def test_tag_releases_run_ci_and_require_the_tag_on_main_before_publishing():
     release = _workflow("release.yml")
     assert f"  ci:\n    uses: {LOCAL_CI}\n" in release
     assert re.search(r"^  release:\n    needs: ci$", release, re.MULTILINE)
-    on_main = release.index("git merge-base --is-ancestor HEAD origin/main")
+    job = release[release.index("  release:\n") : release.index("    steps:")]
+    assert not re.search(r"^    if:", job, re.MULTILINE)  # e.g. if: always() would skip ci
+    check = (
+        "run: git merge-base --is-ancestor HEAD origin/main"
+        ' || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }\n'
+    )
+    on_main = release.index(check)  # exact line: nothing (such as || true) may follow it
     assert on_main < release.index("uv build") < release.index("gh release create")
     assert re.search(r"^  workflow_call:$", _workflow("ci.yml"), re.MULTILINE)
 
 
 def test_auto_release_only_releases_main_even_when_dispatched():
     text = _workflow("auto-release.yml")
-    job = text[text.index("  release:\n") :]
-    assert job.splitlines()[2] == "    if: github.ref == 'refs/heads/main'"
+    job = text[text.index("  release:\n") : text.index("    steps:", text.index("  release:\n"))]
+    assert re.search(r"^    if: github\.ref == 'refs/heads/main'$", job, re.MULTILINE)
 
 
 def test_documented_manual_tag_is_annotated():

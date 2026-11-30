@@ -5,7 +5,9 @@ name: Release
 # tag and push only that tag:
 #   `git switch main && git pull && git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`
 # Use -a: on a commit auto-release already tagged, a lightweight tag loses to the
-# newer annotated one and the version check below fails.
+# newer annotated one and the version check below fails. Tag only once auto-release
+# has finished for that commit; if it tags the commit after you, the newer tag wins
+# again and the check fails (nothing is published): re-create your tag to retry.
 # The release fails unless the tagged commit is on main, passes the same checks as
 # ci.yml, and the computed version equals the tag. GitHub runs the release.yml from
 # the tagged commit, so a tag on a commit from before these checks, or on a commit
