@@ -16,15 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 GITHUB = ROOT / ".github"
 ACTION = GITHUB / "actions/uv/action.yml"
 LOCAL_UV = "./.github/actions/uv"
+# release.yml reuses this repository's own ci.yml (allowed: it is not a third-party action).
+LOCAL_CI = "./.github/workflows/ci.yml"
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)", re.MULTILINE)
 SHA_PINNED = re.compile(r"^(actions|github)/[\w.-]+(/[\w.-]+)*@[0-9a-f]{40}$")
 
 
-def test_only_sha_pinned_github_actions_or_the_local_uv_action():
+def test_only_sha_pinned_github_actions_or_local_uv_and_ci():
     files = [*GITHUB.glob("workflows/*.yml"), *GITHUB.glob("actions/*/action.yml")]
     refs = [(p.relative_to(ROOT), ref) for p in files for ref in USES.findall(p.read_text())]
     assert refs
-    bad = [(path, ref) for path, ref in refs if ref != LOCAL_UV and not SHA_PINNED.match(ref)]
+    bad = [
+        (p, ref) for p, ref in refs if ref not in (LOCAL_UV, LOCAL_CI) and not SHA_PINNED.match(ref)
+    ]
     assert not bad
 
 
@@ -91,3 +95,30 @@ def test_junk_step_rejects_quoted_non_ascii_and_listed_secret_names(tmp_path, pa
 def test_junk_step_passes_a_clean_tree_with_env_example(tmp_path):
     result = _junk_step(tmp_path, "ok.txt", ".env.example", "src/café.py")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _workflow(name: str) -> str:
+    return (GITHUB / "workflows" / name).read_text()
+
+
+def test_tag_releases_run_ci_and_require_the_tag_on_main_before_publishing():
+    release = _workflow("release.yml")
+    assert f"  ci:\n    uses: {LOCAL_CI}\n" in release
+    assert re.search(r"^  release:\n    needs: ci$", release, re.MULTILINE)
+    on_main = release.index("git merge-base --is-ancestor HEAD origin/main")
+    assert on_main < release.index("uv build") < release.index("gh release create")
+    assert re.search(r"^  workflow_call:$", _workflow("ci.yml"), re.MULTILINE)
+
+
+def test_auto_release_only_releases_main_even_when_dispatched():
+    text = _workflow("auto-release.yml")
+    job = text[text.index("  release:\n") :]
+    assert job.splitlines()[2] == "    if: github.ref == 'refs/heads/main'"
+
+
+def test_documented_manual_tag_is_annotated():
+    """A lightweight tag on a commit auto-release already tagged loses to that newer annotated
+    tag, so uv-dynamic-versioning reports the old version and the release check fails."""
+    header = _workflow("release.yml").split("\non:", 1)[0]
+    assert "git tag -a vX.Y.Z -m vX.Y.Z" in header
+    assert "git push --tags" not in header
