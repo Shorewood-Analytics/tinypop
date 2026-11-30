@@ -5,6 +5,7 @@ the whole workflow fail at startup. uv is installed by the local `.github/action
 must assert its exact pin before anything reaches PATH. Static checks only (no network).
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -68,22 +69,34 @@ def _run(*args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, **kwargs)  # noqa: S603
 
 
+# Ignore the developer's global and system git config (signing, hooks) and run the step
+# under a UTF-8 locale, as on the runner, so the step's own LC_ALL=C is what is tested.
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+ENV.update(LANG="C.UTF-8", LC_ALL="C.UTF-8")
+
+
 def _junk_step(repo: Path, *paths: str) -> subprocess.CompletedProcess:
     assert GIT and BASH
     git = [GIT, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
-    _run(*git, "init", "-q", check=True)
+    _run(*git, "init", "-q", check=True, env=ENV)
     for rel in paths:
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text("x\n")
-    _run(*git, "add", "-A", check=True)
-    _run(*git, "commit", "-qm", "t", check=True)
+    _run(*git, "add", "-A", check=True, env=ENV)
+    _run(*git, "commit", "-qm", "t", check=True, env=ENV)
     script = "set -e\n" + _junk_step_script()
-    return _run(BASH, "-c", script, cwd=repo, capture_output=True, text=True)
+    # The step echoes raw path bytes, which need not be valid UTF-8.
+    out = dict(capture_output=True, text=True, errors="surrogateescape", env=ENV)
+    return _run(BASH, "-c", script, cwd=repo, **out)
 
 
 @pytest.mark.parametrize(
     "path",
-    ["ünïcode/.env", 'a"b/.env', "café.sqlite", "x/credentials.json", "db.sqlite-wal", ".netrc"],
+    [
+        *["ünïcode/.env", 'a"b/.env', "café.sqlite", "x/credentials.json", "db.sqlite-wal"],
+        ".netrc",
+        "caf\udce9.sqlite",  # the byte name caf\xe9.sqlite: not valid UTF-8, needs LC_ALL=C
+    ],
 )
 def test_junk_step_rejects_quoted_non_ascii_and_listed_secret_names(tmp_path, path):
     """git quotes non-ASCII and '"' paths unless -z is used, which once let them through."""
