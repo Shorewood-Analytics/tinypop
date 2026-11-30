@@ -22,6 +22,8 @@ permissions:
 
 jobs:
   release:
+    # workflow_dispatch can target any branch; only main is ever released.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -1,7 +1,17 @@
 name: Release
 
-# Publish: push a tag, e.g. `git tag v0.1.1 && git push --tags`.
-# Every merge to main is also released automatically by auto-release.yml.
+# Every merge to main is released automatically by auto-release.yml (next minor).
+# For any other version (e.g. a major bump), tag a commit on main with an annotated
+# tag and push only that tag:
+#   `git switch main && git pull && git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`
+# Use -a: on a commit auto-release already tagged, a lightweight tag loses to the
+# newer annotated one and the version check below fails. Tag only once auto-release
+# has finished for that commit; if it tags the commit after you, the newer tag wins
+# again and the check fails (nothing is published): re-create your tag to retry.
+# The release fails unless the tagged commit is on main, passes the same checks as
+# ci.yml, and the computed version equals the tag. GitHub runs the release.yml from
+# the tagged commit, so a tag on a commit from before these checks, or on a commit
+# that edits this file, skips them. Use a tag ruleset to restrict who can create v* tags.
 on:
   push:
     tags: ["v*"]
@@ -10,7 +20,12 @@ permissions:
   contents: read
 
 jobs:
+  # ci.yml's repo, python and shell gates, run on the tagged commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -20,6 +35,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Tagged commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
       - uses: ./.github/actions/uv
       - name: Tag matches computed project version
         run: test "$(uvx uv-dynamic-versioning)" = "${GITHUB_REF_NAME#v}"
