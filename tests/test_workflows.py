@@ -101,6 +101,8 @@ def _junk_step(repo: Path, *paths: str) -> subprocess.CompletedProcess:
     [
         *["ünïcode/.env", 'a"b/.env', "café.sqlite", "x/credentials.json", "db.sqlite-wal"],
         ".netrc",
+        "pgdata/PG_VERSION",
+        "db/postgres-data/base/1/112",
         "caf\udce9.sqlite",  # the byte name caf\xe9.sqlite: not valid UTF-8, needs LC_ALL=C
     ],
 )
@@ -112,7 +114,7 @@ def test_junk_step_rejects_quoted_non_ascii_and_listed_secret_names(tmp_path, pa
 
 
 def test_junk_step_passes_a_clean_tree_with_env_example(tmp_path):
-    result = _junk_step(tmp_path, "ok.txt", ".env.example", "src/café.py")
+    result = _junk_step(tmp_path, "ok.txt", ".env.example", "src/café.py", "docs/pgdata.md")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
